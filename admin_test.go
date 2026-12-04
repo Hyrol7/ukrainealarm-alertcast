@@ -149,11 +149,22 @@ func TestValidateConfig(t *testing.T) {
 		"zero streams":       func(c *Config) { c.MaxStreams = 0 },
 		"bad cf ranges":      func(c *Config) { c.CFRanges = "1.2.3.4/99" },
 		"title":              func(c *Config) { c.SiteTitle = "a\x00b" },
+		"bad trusted proxy":  func(c *Config) { c.TrustedProxies = "10.77.0.1/40" },
+		"wide trusted proxy": func(c *Config) { c.TrustedProxies = "0.0.0.0/0" },
+		"wide trusted v6":    func(c *Config) { c.TrustedProxies = "fd00::/8" },
+		"any-address admin":  func(c *Config) { c.TrustedProxies, c.AdminListen = "10.77.0.1", "0.0.0.0:8793" },
+		"all-iface admin":    func(c *Config) { c.TrustedProxies, c.AdminListen = "10.77.0.1", ":8793" },
 	} {
 		c := good
 		f(&c)
 		if validateConfig(c) == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	// proxy на іншому сервері: адмінка на адресі в тунелі дозволена лише разом із TRUSTED_PROXIES
+	tunnel := good
+	tunnel.TrustedProxies, tunnel.AdminListen, tunnel.PublicListen = "10.77.0.1", "10.77.0.12:8793", "10.77.0.12:8790"
+	if err := validateConfig(tunnel); err != nil {
+		t.Errorf("tunnel admin with TRUSTED_PROXIES: %v", err)
 	}
 }

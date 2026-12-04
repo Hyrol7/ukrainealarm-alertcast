@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/netip"
 	"path"
@@ -40,6 +41,22 @@ type adminCtx struct {
 	ip   netip.Addr
 	id   string // id сесії (з cookie)
 	sess *adminSess
+}
+
+// adminPeerAllowed — адмінка приймає з'єднання лише від нашого proxy (loopback, TRUSTED_PROXIES)
+// або з самого сервера (alertcast check на адресу ADMIN_LISTEN). Коли ADMIN_LISTEN слухає адресу
+// в тунелі, інші вузли VPN не обійдуть так правило доступу VPN-сайту адмінки.
+func adminPeerAllowed(r *http.Request) bool {
+	ra := remoteAddr(r)
+	if fromProxy(ra) {
+		return true
+	}
+	if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if ap, err := netip.ParseAddrPort(la.String()); err == nil && ap.Addr().Unmap() == ra {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) AdminHandler() http.Handler {
@@ -161,6 +178,10 @@ func (a *App) AdminHandler() http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Strict-Transport-Security", "max-age=31536000") // адмінка — лише через HTTPS (Caddy)
+		if !adminPeerAllowed(r) {
+			http.NotFound(w, r)
+			return
+		}
 		ip := clientIP(r, a.cfg.AdminIPSource)
 		if ok, retry := a.guard.allow(ip, time.Now()); !ok {
 			retryAfter(w, retry)

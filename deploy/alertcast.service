@@ -29,7 +29,8 @@ LimitNOFILE=65536
 
 # Мережа: служба говорить лише з локальними адресами (alertd і reverse proxy на цьому
 # сервері). Будь-яке з'єднання назовні заборонене ядром. Якщо VPN_LISTEN слухає не-loopback
-# адресу (напр. 10.77.0.1), додайте її мережу: IPAddressAllow=localhost 10.77.0.0/24
+# адресу (напр. 10.77.0.1), додайте її мережу: IPAddressAllow=localhost 10.77.0.0/24.
+# Proxy на іншому сервері (TRUSTED_PROXIES): IPAddressAllow=localhost <адреса proxy>
 IPAddressDeny=any
 IPAddressAllow=localhost
 

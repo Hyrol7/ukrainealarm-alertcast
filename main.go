@@ -66,6 +66,7 @@ type Config struct {
 	DefaultStreams int
 	AdminListen    string
 	AdminIPSource  string
+	TrustedProxies string
 }
 
 func env(k, def string) string {
@@ -128,6 +129,7 @@ func loadConfig() Config {
 		DefaultStreams: envInt("DEFAULT_STREAMS", 2),
 		AdminListen:    env("ADMIN_LISTEN", "127.0.0.1:8793"),
 		AdminIPSource:  env("ADMIN_IP_SOURCE", ipXFF),
+		TrustedProxies: env("TRUSTED_PROXIES", ""),
 	}
 }
 
@@ -141,6 +143,19 @@ func isLoopback(hostport string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// isUnspecified — адреса прослуховування на всіх інтерфейсах (0.0.0.0, ::, ":8793").
+func isUnspecified(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 func validateConfig(c Config) error {
@@ -158,8 +173,16 @@ func validateConfig(c Config) error {
 	if !srcOK[c.PublicIPSource] || !srcOK[c.VPNIPSource] {
 		return errors.New("PUBLIC_IP_SOURCE / VPN_IP_SOURCE: remote, cf або xff")
 	}
-	if c.AdminListen != "" && c.AdminListen != "off" && !isLoopback(c.AdminListen) {
-		return fmt.Errorf("ADMIN_LISTEN=%s: адмінка — лише loopback (назовні — через VPN-сайт панелі)", c.AdminListen)
+	if c.TrustedProxies != "" {
+		if _, err := parseTrustedProxies(c.TrustedProxies); err != nil {
+			return err
+		}
+	}
+	if c.AdminListen != "" && c.AdminListen != "off" && isUnspecified(c.AdminListen) {
+		return fmt.Errorf("ADMIN_LISTEN=%s: адмінка не слухає всі адреси; вкажіть loopback або адресу в тунелі", c.AdminListen)
+	}
+	if c.AdminListen != "" && c.AdminListen != "off" && !isLoopback(c.AdminListen) && c.TrustedProxies == "" {
+		return fmt.Errorf("ADMIN_LISTEN=%s: адмінка — лише loopback або разом із TRUSTED_PROXIES (proxy на іншому сервері)", c.AdminListen)
 	}
 	if !srcOK[c.AdminIPSource] {
 		return errors.New("ADMIN_IP_SOURCE: remote, cf або xff")
@@ -292,6 +315,9 @@ func run(cfg Config) error {
 	SetSiteTitle(cfg.SiteTitle)
 	if cfg.CFRanges != "" {
 		cfRanges = mustRanges(cfg.CFRanges)
+	}
+	if cfg.TrustedProxies != "" {
+		trustedProxies, _ = parseTrustedProxies(cfg.TrustedProxies) // перевірено у validateConfig
 	}
 	tokens, err := OpenTokens(cfg.DBPath)
 	if err != nil {

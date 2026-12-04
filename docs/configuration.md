@@ -12,7 +12,7 @@
 | `VPN_LISTEN` | вимкнено | окремий вхід лише для VPN, напр. `127.0.0.1:8791` |
 | `VPN_IP_SOURCE` | `xff` | звідки адреса клієнта на VPN-вході |
 | `VPN_ALLOW_QUERY` | `0` | `1` — приймати `?token=` і на VPN-вході |
-| `ADMIN_LISTEN` | `127.0.0.1:8793` | адмінка, лише loopback; `off` — вимкнено (див. [admin.md](admin.md)) |
+| `ADMIN_LISTEN` | `127.0.0.1:8793` | адмінка: loopback, або адреса в тунелі разом із `TRUSTED_PROXIES`; `off` — вимкнено (див. [admin.md](admin.md)) |
 | `ADMIN_IP_SOURCE` | `xff` | звідки адреса адміна (для журналу й блокувань) |
 | `LOCAL_LISTEN` | `127.0.0.1:8792` | `/health`, `/stats`; лише loopback |
 | `PUBLIC_URL` | — | публічна адреса для `alertcast check` і QR-коду нового токена |
@@ -27,6 +27,7 @@
 | `AUTH_BAN` | `15m` | на скільки блокується адреса |
 | `MAX_REGIONS` | `64` | регіонів в одному запиті |
 | `SITE_TITLE` | порожньо | назва вкладки на публічних сторінках |
+| `TRUSTED_PROXIES` | порожньо | reverse proxy на **іншому** сервері, чиїм заголовкам вірити, як локальному: адреси чи мережі через кому, напр. `10.77.0.1` (IPv4 від /16, IPv6 від /48). Див. [proxy.md](proxy.md#proxy-на-іншому-сервері) |
 | `CF_RANGES` | вбудовані | мережі Cloudflare через кому (якщо Cloudflare їх змінить) |
 | `DB_PATH` | `/var/lib/alertcast/alertcast.db` | БД токенів |
 | `ADMIN_SOCKET` | `/run/alertcast/admin.sock` | сокет керування |
@@ -41,3 +42,10 @@
 IPAddressAllow=localhost 10.77.0.0/24
 ```
 і поставте `VPN_IP_SOURCE=remote`.
+
+Якщо reverse proxy працює на іншому сервері (`TRUSTED_PROXIES`), входи слухають адресу цього
+сервера в тунелі, а unit пускає лише proxy: `sudo systemctl edit alertcast` →
+```ini
+[Service]
+IPAddressAllow=localhost 10.77.0.1
+```
