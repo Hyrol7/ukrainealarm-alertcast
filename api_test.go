@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -647,4 +649,90 @@ func TestEpochCheckWhenNewSeqIsAhead(t *testing.T) {
 		return ta.state.Status("10").State == "none" && ta.state.Status("21").State == "active" &&
 			ta.state.Status("22").State == "active"
 	})
+}
+
+// Proxy на іншому сервері (хаб WireGuard 10.77.0.1): його заголовкам віримо, як локальному,
+// а будь-кому іншому в тунелі — ні.
+func TestClientIPTrustedProxies(t *testing.T) {
+	old := trustedProxies
+	t.Cleanup(func() { trustedProxies = old })
+	var err error
+	if trustedProxies, err = parseTrustedProxies("10.77.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(remote string, h ...string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		for i := 0; i+1 < len(h); i += 2 {
+			r.Header.Add(h[i], h[i+1])
+		}
+		return r
+	}
+	const cfNode = "172.64.10.20"
+	cases := []struct {
+		src  string
+		req  *http.Request
+		want string
+	}{
+		// Cloudflare → Caddy на хабі → alertcast удома
+		{ipCF, mk("10.77.0.1:5000", "X-Forwarded-For", cfNode, "Cf-Connecting-Ip", "198.51.100.7"), "198.51.100.7"},
+		// VPN-сайт через хаб: адреса клієнта в тунелі
+		{ipXFF, mk("10.77.0.1:5000", "X-Forwarded-For", "10.77.0.10"), "10.77.0.10"},
+		// інший вузол тунелю підставляє заголовки — не віримо
+		{ipCF, mk("10.77.0.14:5000", "X-Forwarded-For", cfNode, "Cf-Connecting-Ip", "1.1.1.1"), "10.77.0.14"},
+		{ipXFF, mk("10.77.0.14:5000", "X-Forwarded-For", "10.77.0.10"), "10.77.0.14"},
+		// хаб без proxy-заголовка — його власна адреса
+		{ipCF, mk("10.77.0.1:5000", "Cf-Connecting-Ip", "1.1.1.1"), "10.77.0.1"},
+		// loopback і далі довірений
+		{ipXFF, mk("127.0.0.1:5000", "X-Forwarded-For", "10.77.0.5"), "10.77.0.5"},
+	}
+	for i, c := range cases {
+		if got := clientIP(c.req, c.src).String(); got != c.want {
+			t.Errorf("case %d (%s): %s, want %s", i, c.src, got, c.want)
+		}
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	ps, err := parseTrustedProxies("10.77.0.1, 192.168.40.0/24, fd00:77::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(ps); got != "[10.77.0.1/32 192.168.40.0/24 fd00:77::1/128]" {
+		t.Errorf("got %s", got)
+	}
+	for _, bad := range []string{"", "10.0.0.0/8", "::/0", "nope", "10.77.0.1/33"} {
+		if _, err := parseTrustedProxies(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestAdminPeerAllowed(t *testing.T) {
+	old := trustedProxies
+	t.Cleanup(func() { trustedProxies = old })
+	trustedProxies, _ = parseTrustedProxies("10.77.0.1")
+	mk := func(remote, local string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		if local != "" {
+			la, _ := net.ResolveTCPAddr("tcp", local)
+			r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, la))
+		}
+		return r
+	}
+	for _, c := range []struct {
+		remote, local string
+		want          bool
+	}{
+		{"127.0.0.1:4000", "127.0.0.1:8793", true},
+		{"10.77.0.1:4000", "10.77.0.12:8793", true},   // Caddy на хабі
+		{"10.77.0.12:4000", "10.77.0.12:8793", true},  // alertcast check на самому сервері
+		{"10.77.0.14:4000", "10.77.0.12:8793", false}, // інший вузол VPN напряму
+		{"192.168.40.5:4000", "10.77.0.12:8793", false},
+	} {
+		if got := adminPeerAllowed(mk(c.remote, c.local)); got != c.want {
+			t.Errorf("%s → %s: %v, want %v", c.remote, c.local, got, c.want)
+		}
+	}
 }

@@ -23,10 +23,41 @@ alertcast слухає лише loopback:
 | `xff` | останній запис `X-Forwarded-For` — його дописує сам proxy | proxy без Cloudflare; VPN-сайт |
 | `remote` | адреса TCP-з'єднання | без proxy |
 
-Заголовкам alertcast вірить лише тоді, коли з'єднання прийшло з loopback (від вашого proxy).
+Заголовкам alertcast вірить лише тоді, коли з'єднання прийшло з loopback (від вашого proxy)
+або з адреси з `TRUSTED_PROXIES` (proxy на іншому сервері, див. нижче).
 Перевірка мереж Cloudflare в режимі `cf` захищає від випадку, коли публічний сайт доступний
 ще й з VPN: тоді клієнт міг би підставити будь-який `CF-Connecting-IP`, але alertcast візьме
 його справжню адресу в тунелі. Мережі Cloudflare вбудовані; змінити — `CF_RANGES`.
+
+## Proxy на іншому сервері
+
+alertcast може жити на сервері без публічної адреси, а HTTPS і Cloudflare лишаються на
+сервері з публічною адресою, зв'язок між ними — тунель (WireGuard). Приклад: хаб `10.77.0.1`
+з Caddy, alertcast і alertd удома на `10.77.0.12`.
+
+```ini
+# /etc/alertcast/alertcast.env на домашньому сервері
+TRUSTED_PROXIES=10.77.0.1
+PUBLIC_LISTEN=10.77.0.12:8790
+VPN_LISTEN=10.77.0.12:8791
+ADMIN_LISTEN=10.77.0.12:8793
+# LOCAL_LISTEN і ALERTD_URL лишаються на 127.0.0.1
+```
+
+```ini
+# sudo systemctl edit alertcast
+[Service]
+IPAddressAllow=localhost 10.77.0.1
+```
+
+- Proxy на хабі передає на `http://10.77.0.12:8790` (`…:8791`, `…:8793`) так само, як на
+  локальний порт: `X-Forwarded-For` і `CF-Connecting-IP` не змінюйте. Трафік у тунелі вже
+  зашифрований WireGuard.
+- Режими `cf` і `xff` працюють як із локальним proxy; з'єднання з будь-якої іншої адреси
+  тунелю отримують свою справжню адресу, підставлені заголовки ігноруються.
+- Адмінка на адресі в тунелі приймає лише proxy, loopback і сам сервер (`alertcast check`);
+  інші вузли VPN отримують 404, тож правило доступу VPN-сайту адмінки не обійти напряму.
+- `TRUSTED_PROXIES` — лише адреса proxy, не вся мережа VPN.
 
 ## Токени в журналах
 

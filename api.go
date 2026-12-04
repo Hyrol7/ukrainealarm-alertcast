@@ -47,8 +47,8 @@ type App struct {
 // IP-джерело для входу: звідки брати справжню адресу клієнта.
 const (
 	ipRemote = "remote" // адреса з'єднання (без проксі)
-	ipCF     = "cf"     // CF-Connecting-IP, лише якщо з'єднання від локального проксі
-	ipXFF    = "xff"    // останній запис X-Forwarded-For, лише якщо з'єднання від локального проксі
+	ipCF     = "cf"     // CF-Connecting-IP, лише якщо з'єднання від нашого проксі (loopback або TRUSTED_PROXIES)
+	ipXFF    = "xff"    // останній запис X-Forwarded-For, лише якщо з'єднання від нашого проксі
 )
 
 func remoteAddr(r *http.Request) netip.Addr {
@@ -68,19 +68,46 @@ const defaultCFRanges = "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.
 
 var cfRanges = mustRanges(defaultCFRanges)
 
-func parseRanges(s string) ([]netip.Prefix, error) {
+// trustedProxies — reverse proxy на іншому сервері (TRUSTED_PROXIES), напр. хаб WireGuard
+// 10.77.0.1/32. Їхнім заголовкам віримо так само, як локальному proxy на loopback.
+var trustedProxies []netip.Prefix
+
+func parseRanges(s string) ([]netip.Prefix, error) { return parsePrefixes("CF_RANGES", s) }
+
+// parsePrefixes — мережі через кому; окрема адреса без маски — це /32 (/128 для IPv6).
+func parsePrefixes(name, s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, p := range splitList(s) {
 		pr, err := netip.ParsePrefix(p)
 		if err != nil {
-			return nil, fmt.Errorf("CF_RANGES: %q", p)
+			a, aerr := netip.ParseAddr(p)
+			if aerr != nil {
+				return nil, fmt.Errorf("%s: %q", name, p)
+			}
+			a = a.Unmap()
+			pr = netip.PrefixFrom(a, a.BitLen())
 		}
 		out = append(out, pr.Masked())
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("CF_RANGES: порожньо")
+		return nil, fmt.Errorf("%s: порожньо", name)
 	}
 	return out, nil
+}
+
+// parseTrustedProxies — TRUSTED_PROXIES: лише вузькі мережі (IPv4 від /16, IPv6 від /48),
+// щоб випадкове 0.0.0.0/0 не дозволило будь-кому підставляти адресу клієнта.
+func parseTrustedProxies(s string) ([]netip.Prefix, error) {
+	ps, err := parsePrefixes("TRUSTED_PROXIES", s)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ps {
+		if (p.Addr().Is4() && p.Bits() < 16) || (p.Addr().Is6() && p.Bits() < 48) {
+			return nil, fmt.Errorf("TRUSTED_PROXIES: %s — надто широка мережа (IPv4 від /16, IPv6 від /48)", p)
+		}
+	}
+	return ps, nil
 }
 
 func mustRanges(s string) []netip.Prefix {
@@ -115,13 +142,18 @@ func proxyPeer(r *http.Request) (netip.Addr, bool) {
 	return a.Unmap(), true
 }
 
+// fromProxy — з'єднання від нашого reverse proxy: локального (loopback) або з TRUSTED_PROXIES.
+func fromProxy(a netip.Addr) bool {
+	return a.IsLoopback() || inRanges(a, trustedProxies)
+}
+
 // clientIP — адреса клієнта. Заголовкам довіряємо лише тоді, коли з'єднання прийшло від
-// локального reverse proxy. У режимі cf CF-Connecting-IP береться, лише якщо з proxy
+// нашого reverse proxy (loopback або TRUSTED_PROXIES). У режимі cf CF-Connecting-IP береться, лише якщо з proxy
 // з'єднався саме вузол Cloudflare: публічний сайт може бути доступний і з VPN, і тоді клієнт
 // підставив би будь-який CF-Connecting-IP — у такому разі береться його справжня адреса.
 func clientIP(r *http.Request, source string) netip.Addr {
 	ra := remoteAddr(r)
-	if !ra.IsLoopback() || source == ipRemote {
+	if !fromProxy(ra) || source == ipRemote {
 		return ra
 	}
 	peer, ok := proxyPeer(r)
