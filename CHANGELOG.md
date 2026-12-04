@@ -1,6 +1,6 @@
 # Зміни
 
-## Unreleased
+## 1.2.0
 
 - `TRUSTED_PROXIES`: reverse proxy на іншому сервері (напр. хаб WireGuard `10.77.0.1`), чиїм
   `X-Forwarded-For` і `CF-Connecting-IP` alertcast вірить так само, як локальному. Тепер alertcast
